@@ -147,7 +147,7 @@ pub struct FavomState {
 #[pymethods]
 impl FavomState {
     #[new]
-    pub fn new(n_shares: u32, exprs: &FavomExprs, top_exprs: Vec<Expr>) -> FavomState {
+    pub fn new(exprs: &FavomExprs, top_exprs: Vec<Expr>) -> FavomState {
         Self {
             state: state::State::new(
                 &exprs.expr_graph,
@@ -155,14 +155,8 @@ impl FavomState {
             ),
         }
     }
-    pub fn simplify1(&mut self, exprs: &FavomExprs) -> bool {
-        self.state.simplify1(&exprs.expr_graph)
-    }
-    pub fn simplify_until(&mut self, t: u32, exprs: &FavomExprs) -> bool {
-        self.state.simplify_until(t, &exprs.expr_graph)
-    }
-    pub fn continue_simpl(&self, t: u32) -> bool {
-        self.state.continue_simpl(t)
+    pub fn simplify(&mut self, exprs: &FavomExprs) {
+        self.state.simplify(&exprs.expr_graph)
     }
 
     pub fn used_secrets(&self) -> Vec<Secret> {
@@ -181,7 +175,7 @@ impl FavomState {
 pub fn check_tuple(exprs: &FavomExprs, top_exprs: Vec<expr::ExprId>) -> bool {
     let exprs = &exprs.expr_graph;
     let mut state = state::State::new(exprs, top_exprs);
-    state.simplify_until(0, exprs);
+    state.simplify(exprs);
     state.used_secrets().is_empty()
 }
 

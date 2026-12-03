@@ -21,35 +21,17 @@ impl Node {
     fn is_rnd(&self) -> bool {
         matches!(self.descriptor, SExpr::Rnd(_))
     }
-    fn unused(&self) -> bool {
-        self.n_children == 0 && !self.is_top
-    }
     fn has_single_child(&self) -> bool {
         self.n_children == 1 && !self.is_top
     }
 }
 
 #[derive(Debug, Clone)]
-struct SecretInfo {
-    n_used_shares: u32,
-}
-
-impl SecretInfo {
-    fn new() -> Self {
-        Self { n_used_shares: 0 }
-    }
-    fn incr(&mut self) {
-        self.n_used_shares += 1;
-    }
-    fn decr(&mut self) {
-        self.n_used_shares -= 1;
-    }
-}
-
-#[derive(Debug, Clone)]
 pub struct State {
     nodes: expr::ExprVec<Option<Node>>,
-    sharings: expr::SecretVec<SecretInfo>,
+    /// For each secret, the id of its (single) leaf node. A secret is "used"
+    /// iff that leaf node is still alive (present in `nodes`).
+    secret2node: expr::SecretVec<ExprId>,
     /// Next randoms to eliminate
     todo: Vec<ExprId>,
     /// top tuple node
@@ -60,10 +42,16 @@ pub struct State {
 
 impl State {
     pub fn new(expr_graph: &expr::ExprGraph, top_exprs: Vec<expr::ExprId>) -> Self {
-        let sharings = expr::SecretVec::from(vec![SecretInfo::new(); expr_graph.sec_store.len()]);
+        let mut secret2node = vec![expr::ExprId::from_idx(0); expr_graph.sec_store.len()];
+        for (e, n) in expr_graph.sexprs.iter_enumerated() {
+            if let SExpr::Secret(secret) = n {
+                secret2node[secret.index()] = e;
+            }
+        }
+        let secret2node: expr::SecretVec<ExprId> = secret2node.into();
         let mut res = Self {
             nodes: expr::ExprVec::from(vec![None; expr_graph.expr_store.len()]),
-            sharings,
+            secret2node,
             todo: Vec::new(),
             top: Vec::new(),
             bij: Vec::new(),
@@ -101,19 +89,7 @@ impl State {
     fn node_mut(&mut self, n: ExprId) -> &mut Node {
         self.nodes[n].as_mut().unwrap()
     }
-    fn add_used_share(&mut self, secret: expr::SecretId) {
-        self.sharings[secret].incr()
-    }
-    fn rm_used_share(&mut self, secret: expr::SecretId) {
-        self.sharings[secret].decr()
-    }
     fn add_child(&mut self, parent: ExprId) {
-        let p_node = self.node(parent);
-        if let SExpr::Share(share) = &p_node.descriptor {
-            if p_node.unused() {
-                self.add_used_share(share.secret());
-            }
-        }
         self.node_mut(parent).n_children += 1;
     }
     fn set_parent(&mut self, n: ExprId) {
@@ -181,7 +157,6 @@ impl State {
             if !self.node(parent).is_top {
                 match self.node(parent).n_children {
                     0 => match self.nodes[parent].take().unwrap().descriptor {
-                        SExpr::Share(share) => self.rm_used_share(share.secret()),
                         SExpr::Op1 { op, .. } => parents.push(op),
                         SExpr::Op2 {
                             ops: [op1, op2], ..
@@ -273,37 +248,25 @@ impl State {
                 self.apply_bij(r, expr_graph);
                 return true;
             }
-            //println!("not is_rnd_for_bij");
         }
         false
     }
-    pub fn simplify(&mut self, expr_graph: &expr::ExprGraph) -> bool {
-        let mut simplified = false;
-        while self.simplify1(expr_graph) {
-            simplified = true;
-        }
-        simplified
+    /// Whether any secret's leaf node is still alive in the (partially
+    /// re-randomized) live subcircuit.
+    fn has_used_secret(&self) -> bool {
+        self.secret2node.iter().any(|e| self.nodes[*e].is_some())
     }
-    fn find_share(&self, t: u32) -> Option<expr::SecretId> {
-        self.sharings
-            .iter_enumerated()
-            .filter_map(|(secret, info)| (info.n_used_shares > t).then_some(secret))
-            .next()
-    }
-    pub fn continue_simpl(&self, t: u32) -> bool {
-        self.find_share(t).is_some()
-    }
-    pub fn simplify_until(&mut self, t: u32, expr_graph: &expr::ExprGraph) -> bool {
-        //println!("State before simplify_until: {:#?}", self);
-        while self.continue_simpl(t) && self.simplify1(expr_graph) {}
-        //println!("State after simplify_until: {:?}", self);
-        !self.continue_simpl(t)
+    pub fn simplify(&mut self, expr_graph: &expr::ExprGraph) {
+        // Re-randomize to a fixpoint, stopping early once no secret is used:
+        // re-randomization only removes nodes / rewrites randoms, so a secret
+        // that has disappeared cannot reappear.
+        while self.has_used_secret() && self.simplify1(expr_graph) {}
     }
     pub fn used_secrets(&self) -> Vec<expr::SecretId> {
-        self.sharings
+        self.secret2node
             .iter_enumerated()
-            .filter(|(_, s)| s.n_used_shares != 0)
-            .map(|(v, _)| v)
+            .filter(|(_, e)| self.nodes[**e].is_some())
+            .map(|(s, _)| s)
             .collect()
     }
     pub fn n_bij(&self) -> usize {
@@ -323,7 +286,7 @@ impl State {
                         to_explore.push(ops[0]);
                         to_explore.push(ops[1]);
                     }
-                    SExpr::Rnd(_) | SExpr::Share(_) | SExpr::Pub(_) | SExpr::Const(_) => {}
+                    SExpr::Rnd(_) | SExpr::Secret(_) | SExpr::Pub(_) | SExpr::Const(_) => {}
                 }
             }
         }
@@ -333,7 +296,7 @@ impl State {
         match self.node(node).descriptor {
             SExpr::Rnd(var) => expr_graph.rnd_store[var].clone(),
             SExpr::Pub(var) => expr_graph.pub_store[var].clone(),
-            SExpr::Share(share) => share.pp(&expr_graph.sec_store).to_owned(),
+            SExpr::Secret(secret) => expr_graph.sec_store[secret].clone(),
             SExpr::Const(c) => format!("'{}'", c),
             SExpr::Op1 { .. } | SExpr::Op2 { .. } => {
                 format!("{:?}", node)
@@ -351,7 +314,7 @@ impl State {
                 let node = node.as_ref().unwrap();
                 use SExpr::*;
                 let expr_s = match &node.descriptor {
-                    Rnd(_) | Share(_) | Pub(_) | Const(_) => None,
+                    Rnd(_) | Secret(_) | Pub(_) | Const(_) => None,
                     Op1 { operator, op } => {
                         let op_s = self.pp_node(*op, expr_graph);
                         match &expr_graph.op_store[*operator].infix {
@@ -379,5 +342,71 @@ impl State {
             }
         }
         res.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+    use crate::favom::expr::{ExprGraph, ExprId, OpArity, OpKind, Operator, OperatorId, SecretId};
+
+    /// encoding function
+    fn circuit(d: u32) -> (ExprGraph, ExprId, SecretId, Vec<ExprId>) {
+        let mut g = ExprGraph::new();
+        let add = g.op_store.make(Operator {
+            name: String::from("add"),
+            arity: OpArity::Unbounded,
+            bijective: true,
+            commutative: true,
+            kind: OpKind::Add,
+            infix: Some(String::from("+")),
+        });
+        let (x, xs) = g.add_secret(String::from("x"));
+        let mut wires = Vec::new();
+        let mut last = x;
+        for i in 0..d - 1 {
+            let r = g.add_random(format!("r{}", i));
+            wires.push(r);
+            last = g.add_op(add, [last, r]);
+        }
+        wires.push(last);
+        (g, x, xs, wires)
+    }
+
+    /// Secrets reported as used after simplification.
+    fn used(g: &ExprGraph, tops: &[ExprId]) -> Vec<SecretId> {
+        let mut st = State::new(g, tops.to_vec());
+        st.simplify(g);
+        st.used_secrets()
+    }
+
+    #[test]
+    fn probed_secret_leaks() {
+        let (g, x, xs, _) = circuit(1);
+        assert_eq!(used(&g, &[x]), vec![xs]);
+    }
+
+    #[test]
+    fn masked_wire_is_secure() {
+        let (g, _x, _xs, w) = circuit(2);
+        assert_eq!(used(&g, &[w[1]]), vec![] as Vec<usize>);
+    }
+
+    #[test]
+    fn probe_2shares_d2() {
+        let (g, _x, xs, w) = circuit(2);
+        assert_eq!(used(&g, &[w[0], w[1]]), vec![xs]);
+    }
+
+    #[test]
+    fn probe_2shares_d3() {
+        let (g, _x, _xs, w) = circuit(3);
+        assert_eq!(used(&g, &[w[1], w[2]]), vec![] as Vec<usize>);
+    }
+
+    #[test]
+    fn probe_3shares_d3() {
+        let (g, _x, xs, w) = circuit(3);
+        assert_eq!(used(&g, &w), vec![xs]);
     }
 }

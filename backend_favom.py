@@ -75,10 +75,10 @@ class FavomBackend(backends.FastBackend):
     def check_gate_tuple(self, all_gates: list[gates.Gate]) -> bool:
         probes = [self._wires[self._circuit.name_of_gate(gate)] for gate in all_gates]
         t0 = time.time()
-        state = rbackend.FavomState(1, self._fv, probes)
+        state = rbackend.FavomState(self._fv, probes)
         self._t_state_create += time.time() - t0
         t0 = time.time()
-        state.simplify_until(0, self._fv)
+        state.simplify(self._fv)
         self._t_simplify += time.time() - t0
         secrets = [self._secret_names[s] for s in state.used_secrets()]
         res = len(secrets) == 0

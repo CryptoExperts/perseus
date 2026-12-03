@@ -144,22 +144,6 @@ impl std::fmt::Display for Constant {
 
 pub type Operands = smallvec::SmallVec<[ExprId; 2]>;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
-pub struct Share {
-    share_idx: u32,
-    secret_var: SecretId,
-}
-impl Share {
-    pub fn secret(&self) -> SecretId {
-        self.secret_var
-    }
-    pub fn idx(&self) -> u32 {
-        self.share_idx
-    }
-    pub fn pp<'a>(&self, sec_store: &'a SecretStore) -> String {
-        format!("{}[{}]", sec_store[self.secret_var], self.share_idx)
-    }
-}
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct Operation {
     operator: OperatorId,
@@ -177,7 +161,7 @@ impl Operation {
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub enum ExprNode {
     Rnd(RndId),
-    Share(Share),
+    Secret(SecretId),
     Pub(PubId),
     Op(Operation),
     Const(Constant),
@@ -187,11 +171,8 @@ impl ExprNode {
     pub fn new_rnd(var: RndId) -> Self {
         ExprNode::Rnd(var)
     }
-    pub fn new_share(share_idx: u32, secret_var: SecretId) -> Self {
-        ExprNode::Share(Share {
-            share_idx,
-            secret_var,
-        })
+    pub fn new_secret(secret_var: SecretId) -> Self {
+        ExprNode::Secret(secret_var)
     }
     pub fn new_pub(var: PubId) -> Self {
         ExprNode::Pub(var)
@@ -240,7 +221,7 @@ impl ExprNode {
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum SExpr {
     Rnd(RndId),
-    Share(Share),
+    Secret(SecretId),
     Pub(PubId),
     Const(Constant),
     Op1 {
@@ -257,7 +238,7 @@ impl SExpr {
     pub fn from_expr(e_id: ExprId, expr_graph: &ExprGraph) -> SExpr {
         match &expr_graph.expr_store[e_id] {
             ExprNode::Rnd(var_id) => SExpr::Rnd(*var_id),
-            ExprNode::Share(share) => SExpr::Share(*share),
+            ExprNode::Secret(secret) => SExpr::Secret(*secret),
             ExprNode::Pub(var_id) => SExpr::Pub(*var_id),
             ExprNode::Const(constant) => SExpr::Const(*constant),
             ExprNode::Op(op) => {
@@ -282,7 +263,7 @@ impl SExpr {
     pub fn parents_with_dup(&self) -> &[ExprId] {
         use SExpr::*;
         match self {
-            Rnd(_) | Share(_) | Pub(_) | Const(_) => &[],
+            Rnd(_) | Secret(_) | Pub(_) | Const(_) => &[],
             Op1 { op, .. } => std::slice::from_ref(op),
             Op2 { ops, .. } => ops.as_slice(),
         }
@@ -388,7 +369,7 @@ impl ExprGraph {
     }
     pub fn add_secret(&mut self, name: String) -> (ExprId, SecretId) {
         let secret_var_id = self.sec_store.make(name.clone());
-        let expr = ExprNode::new_share(0, secret_var_id);
+        let expr = ExprNode::new_secret(secret_var_id);
         (self.add_expr(expr), secret_var_id)
     }
     pub fn add_random(&mut self, name: String) -> ExprId {
@@ -414,7 +395,7 @@ impl ExprGraph {
         match &self.expr_store[e] {
             ExprNode::Rnd(v) => self.rnd_store[*v].clone(),
             ExprNode::Pub(v) => self.pub_store[*v].clone(),
-            ExprNode::Share(sh) => sh.pp(&self.sec_store),
+            ExprNode::Secret(s) => self.sec_store[*s].clone(),
             ExprNode::Const(Constant::Zero) => "0".to_owned(),
             ExprNode::Const(Constant::One) => "1".to_owned(),
             ExprNode::Op(op) => {
