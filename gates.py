@@ -14,6 +14,19 @@ class Gate:
         self.name = name
         self.all_gates[name] = self
 
+    def __hash__(self):
+        return hash(self.name)
+
+    def __eq__(self, other):
+        if isinstance(other, Gate):
+            return self.name == other.name
+        return NotImplemented
+
+    def __lt__(self, other):
+        if isinstance(other, Gate):
+            return self.name < other.name
+        return NotImplemented
+
     @classmethod
     def get_or_new(cls, name: str, *args, **kwargs) -> "Gate":
         if name in cls.all_gates:

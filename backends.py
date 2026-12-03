@@ -34,6 +34,7 @@ class FastBackend(Backend):
         gadgets: list[list[list[gates.Gate]]],
         n_samples: int,
         tuples_sampler: rbackend.TupleSizeSampler,
+        seed: int,
     ) -> tuple[int, int]:
         pass
 

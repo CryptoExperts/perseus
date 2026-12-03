@@ -34,6 +34,20 @@ class Gadget:
         self._all_names.add(name)
         self._name = name
 
+    def __hash__(self):
+        # Names are unique (see `_all_names`)
+        return hash(self._name)
+
+    def __eq__(self, other):
+        if isinstance(other, Gadget):
+            return self._name == other._name
+        return NotImplemented
+
+    def __lt__(self, other):
+        if isinstance(other, Gadget):
+            return self._name < other._name
+        return NotImplemented
+
     def __repr__(self):
         # return f"Gadget(name={self.name()})"
         return self.name()

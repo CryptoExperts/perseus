@@ -116,7 +116,7 @@ class Sampler:
         self._rng = rng
         self._gate_leakage = gate_leakage
         all_g = set().union(*(ineq.all_g_cnt.keys() for ineq in inequalities))
-        self._leaky_gadgets = [g for g in all_g if g.leaky(gate_leakage)]
+        self._leaky_gadgets = [g for g in sorted(all_g) if g.leaky(gate_leakage)]
         leaky_gidxs = {g: i for i, g in enumerate(self._leaky_gadgets)}
         gadget_n_leak = [g.n_probes(gate_leakage) for g in self._leaky_gadgets]
         ineq2gidx = [
@@ -259,7 +259,7 @@ class GadgetGraph:
             self.gate_leakage,
         )
         logging.debug("Building backend")
-        self.backend: backends.Backend = backend(list(set(all_gates)), n_bits)
+        self.backend: backends.Backend = backend(sorted(set(all_gates)), n_bits)
 
     @staticmethod
     def _list_gates(outputs: Sequence[Gadget]) -> set[gates.Gate]:
@@ -320,7 +320,10 @@ class GadgetGraph:
         t_start = time.time()
         if isinstance(self.backend, backends.FastBackend):
             res, n_rej = self.backend.sample_and_check(
-                self.sampler.gadgets_eprobes(), self.sampler.tuples_sampler, n_samples
+                self.sampler.gadgets_eprobes(),
+                self.sampler.tuples_sampler,
+                n_samples,
+                SEED,
             )
             logging.info(f"Rejected {n_rej} samples")
         else:

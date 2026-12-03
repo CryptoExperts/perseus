@@ -5,7 +5,6 @@ This uses the same simplification algorithm as maskVerif but uses more efficient
 """
 
 from typing import Iterable
-import random
 import logging
 import time
 
@@ -105,6 +104,7 @@ class FavomBackend(backends.FastBackend):
         gadgets: list[list[list[gates.Gate]]],
         tuples_sampler: rbackend.TupleSizeSampler,
         n_samples: int,
+        seed: int,
     ) -> tuple[int, int]:
         logging.info("Enter FV sample_and_check")
         gadgets = [
@@ -115,7 +115,6 @@ class FavomBackend(backends.FastBackend):
             for gadget in gadgets
         ]
         probe_sampler = rbackend.ProbeSampler(gadgets)
-        seed = random.randrange(2**64)
         with utils.interruptible():
             res = rbackend.check_tuples_sample_probes(
                 self._fv, probe_sampler, tuples_sampler, n_samples, seed
