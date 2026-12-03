@@ -29,32 +29,21 @@ impl Node {
 #[derive(Debug, Clone)]
 pub struct State {
     nodes: expr::ExprVec<Option<Node>>,
-    /// For each secret, the id of its (single) leaf node. A secret is "used"
-    /// iff that leaf node is still alive (present in `nodes`).
-    secret2node: expr::SecretVec<ExprId>,
+    /// Number of secrets whose leaf node is still alive in `nodes`.
+    n_used_secrets: u32,
     /// Next randoms to eliminate
     todo: Vec<ExprId>,
     /// top tuple node
     top: Vec<ExprId>,
-    /// tracking all bijections for record
-    bij: Vec<(ExprId, ExprId)>,
 }
 
 impl State {
     pub fn new(expr_graph: &expr::ExprGraph, top_exprs: Vec<expr::ExprId>) -> Self {
-        let mut secret2node = vec![expr::ExprId::from_idx(0); expr_graph.sec_store.len()];
-        for (e, n) in expr_graph.sexprs.iter_enumerated() {
-            if let SExpr::Secret(secret) = n {
-                secret2node[secret.index()] = e;
-            }
-        }
-        let secret2node: expr::SecretVec<ExprId> = secret2node.into();
         let mut res = Self {
             nodes: expr::ExprVec::from(vec![None; expr_graph.expr_store.len()]),
-            secret2node,
+            n_used_secrets: 0,
             todo: Vec::new(),
             top: Vec::new(),
-            bij: Vec::new(),
         };
         let mut used_nodes = expr::ExprVec::from(vec![false; expr_graph.expr_store.len()]);
         let mut top_nodes = expr::ExprVec::from(vec![false; expr_graph.expr_store.len()]);
@@ -114,8 +103,9 @@ impl State {
         expr_graph: &expr::ExprGraph,
         is_top: bool,
     ) {
+        let descriptor = expr_graph.sexprs[e_id];
         let node = Node {
-            descriptor: expr_graph.sexprs[e_id],
+            descriptor,
             n_children: 0,
             is_top,
             rewritten: false,
@@ -128,6 +118,9 @@ impl State {
         );
         self.nodes[e_id] = Some(node);
         self.set_parent(e_id);
+        if matches!(descriptor, SExpr::Secret(_)) {
+            self.n_used_secrets += 1;
+        }
     }
     fn check_children(&self, expr_graph: &expr::ExprGraph) {
         for (nid, n) in self.nodes.iter_enumerated() {
@@ -157,6 +150,7 @@ impl State {
             if !self.node(parent).is_top {
                 match self.node(parent).n_children {
                     0 => match self.nodes[parent].take().unwrap().descriptor {
+                        SExpr::Secret(_) => self.n_used_secrets -= 1,
                         SExpr::Op1 { op, .. } => parents.push(op),
                         SExpr::Op2 {
                             ops: [op1, op2], ..
@@ -235,7 +229,6 @@ impl State {
         self.node_mut(r).n_children = 0;
         self.remove_other_parent(r, child);
         self.node_mut(child).descriptor = self.node(r).descriptor;
-        self.bij.push((r, child));
         self.node_mut(child).rewritten = true;
         if self.is_rnd_for_bij(child, expr_graph) {
             self.todo.push(child);
@@ -251,10 +244,8 @@ impl State {
         }
         false
     }
-    /// Whether any secret's leaf node is still alive in the (partially
-    /// re-randomized) live subcircuit.
-    fn has_used_secret(&self) -> bool {
-        self.secret2node.iter().any(|e| self.nodes[*e].is_some())
+    pub fn has_used_secret(&self) -> bool {
+        self.n_used_secrets > 0
     }
     pub fn simplify(&mut self, expr_graph: &expr::ExprGraph) {
         // Re-randomize to a fixpoint, stopping early once no secret is used:
@@ -263,14 +254,15 @@ impl State {
         while self.has_used_secret() && self.simplify1(expr_graph) {}
     }
     pub fn used_secrets(&self) -> Vec<expr::SecretId> {
-        self.secret2node
-            .iter_enumerated()
-            .filter(|(_, e)| self.nodes[**e].is_some())
-            .map(|(s, _)| s)
+        self.nodes
+            .iter()
+            .filter_map(|node| {
+                node.as_ref().and_then(|n| match n.descriptor {
+                    SExpr::Secret(s) => Some(s),
+                    _ => None,
+                })
+            })
             .collect()
-    }
-    pub fn n_bij(&self) -> usize {
-        self.bij.len()
     }
     fn used_nodes(&self) -> expr::ExprVec<bool> {
         let mut res = expr::ExprVec::from(vec![false; self.nodes.len()]);

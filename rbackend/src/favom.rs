@@ -163,10 +163,6 @@ impl FavomState {
         self.state.used_secrets().into_iter().map(Secret).collect()
     }
 
-    pub fn n_bij(&self) -> usize {
-        self.state.n_bij()
-    }
-
     pub fn pprint(&self, exprs: &FavomExprs) -> String {
         self.state.pprint(&exprs.expr_graph)
     }
@@ -176,7 +172,7 @@ pub fn check_tuple(exprs: &FavomExprs, top_exprs: Vec<expr::ExprId>) -> bool {
     let exprs = &exprs.expr_graph;
     let mut state = state::State::new(exprs, top_exprs);
     state.simplify(exprs);
-    state.used_secrets().is_empty()
+    !state.has_used_secret()
 }
 
 pub fn check_tuples_inner<I>(exprs: &FavomExprs, top_exprs: I) -> Vec<bool>
