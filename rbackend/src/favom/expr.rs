@@ -7,11 +7,13 @@ use smallvec::SmallVec;
 
 // TODO: prevent name collisions between rnd, secrets and pub.
 
-new_id!(SecretId, SecretVec);
-new_id!(RndId, RndVec);
-new_id!(PubId, PubVec);
-new_id!(OperatorId, OperatorVec);
-new_id!(ExprId, ExprVec);
+new_id!(SecretId);
+new_id!(RndId);
+new_id!(PubId);
+new_id!(OperatorId);
+pub type OperatorVec<T> = index_vec::IndexVec<OperatorId, T>;
+new_id!(ExprId);
+pub type ExprVec<T> = index_vec::IndexVec<ExprId, T>;
 
 #[derive(Debug)]
 pub struct VarStore<Id: Idx> {
@@ -190,16 +192,6 @@ impl ExprNode {
             operands: operands.into_iter().collect(),
         });
         res.sort_ops(op_store)
-    }
-    fn new_op_dedup(
-        operator: OperatorId,
-        operands: impl IntoIterator<Item = ExprId>,
-        op_store: &OpStore,
-    ) -> Self {
-        let mut operands = operands.into_iter().collect::<Vec<_>>();
-        operands.sort_unstable();
-        operands.dedup();
-        Self::new_op(operator, operands, op_store)
     }
 
     fn sort_ops(self, op_store: &OpStore) -> Self {

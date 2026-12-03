@@ -68,7 +68,6 @@ impl State {
             }
         }
         res.top = top_exprs;
-        //res.check_children(expr_graph);
         res.init_todo(&randoms);
         res
     }
@@ -120,19 +119,6 @@ impl State {
         self.set_parent(e_id);
         if matches!(descriptor, SExpr::Secret(_)) {
             self.n_used_secrets += 1;
-        }
-    }
-    fn check_children(&self, expr_graph: &expr::ExprGraph) {
-        for (nid, n) in self.nodes.iter_enumerated() {
-            if let Some(n) = n {
-                assert_eq!(
-                    n.n_children as usize,
-                    self.children(nid, expr_graph).count(),
-                    "fail for node {nid} (all chilrden: {:?}, active children: {:?})",
-                    expr_graph.children[nid],
-                    self.children(nid, expr_graph).collect::<Vec<_>>()
-                );
-            }
         }
     }
     fn init_todo(&mut self, randoms: &[ExprId]) {

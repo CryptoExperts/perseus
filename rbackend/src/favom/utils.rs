@@ -1,10 +1,10 @@
 macro_rules! new_id {
-    ($it:ident, $vt:ident) => {
+    ($it:ident) => {
         index_vec::define_index_type! {
             pub struct $it = u32;
+            MAX_INDEX = u32::MAX as usize;
             DISPLAY_FORMAT = "{}";
         }
-        pub type $vt<T> = index_vec::IndexVec<$it, T>;
         impl $it {
             pub fn idx(self) -> usize {
                 <Self as Into<usize>>::into(self)
