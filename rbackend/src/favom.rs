@@ -31,7 +31,7 @@ impl Secret {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Copy, Clone)]
 pub struct Expr(pub expr::ExprId);
 

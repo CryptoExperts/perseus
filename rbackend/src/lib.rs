@@ -29,7 +29,7 @@ impl ProbeSampler {
         for (exprs, n_probes) in self.gadgets_eprobes.iter().zip(n_probes.iter()) {
             res.extend(
                 exprs
-                    .choose_multiple(rng, *n_probes as usize)
+                    .sample(rng, *n_probes as usize)
                     .flat_map(|eprobe| eprobe.iter().map(|e| e.0)),
             );
         }
@@ -76,7 +76,7 @@ impl JointSizesSamplerInner {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 struct JointSizesSampler(Arc<JointSizesSamplerInner>);
 #[pymethods]
