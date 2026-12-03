@@ -60,28 +60,11 @@ pub type SecretStore = VarStore<SecretId>;
 pub type RndStore = VarStore<RndId>;
 pub type PubStore = VarStore<PubId>;
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub enum OpKind {
-    Add,
-    Mul,
-    Neg,
-    Other,
-    Tuple,
-}
-
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub enum OpArity {
-    Fixed(u32),
-    Unbounded,
-}
-
 #[derive(Debug)]
 pub struct Operator {
     pub name: String,
-    pub arity: OpArity,
     pub bijective: bool,
     pub commutative: bool,
-    pub kind: OpKind,
     pub infix: Option<String>,
 }
 
@@ -146,72 +129,8 @@ impl std::fmt::Display for Constant {
 
 pub type Operands = smallvec::SmallVec<[ExprId; 2]>;
 
-#[derive(Debug, Clone, Eq, PartialEq, Hash)]
-pub struct Operation {
-    operator: OperatorId,
-    operands: Operands,
-}
-impl Operation {
-    pub fn ops(&self) -> &Operands {
-        &self.operands
-    }
-    pub fn operator(&self) -> OperatorId {
-        self.operator
-    }
-}
-
-#[derive(Debug, Clone, Eq, PartialEq, Hash)]
-pub enum ExprNode {
-    Rnd(RndId),
-    Secret(SecretId),
-    Pub(PubId),
-    Op(Operation),
-    Const(Constant),
-}
-
-impl ExprNode {
-    pub fn new_rnd(var: RndId) -> Self {
-        ExprNode::Rnd(var)
-    }
-    pub fn new_secret(secret_var: SecretId) -> Self {
-        ExprNode::Secret(secret_var)
-    }
-    pub fn new_pub(var: PubId) -> Self {
-        ExprNode::Pub(var)
-    }
-    pub fn new_const(constant: Constant) -> Self {
-        ExprNode::Const(constant)
-    }
-    pub fn new_op(
-        operator: OperatorId,
-        operands: impl IntoIterator<Item = ExprId>,
-        op_store: &OpStore,
-    ) -> Self {
-        let res = ExprNode::Op(Operation {
-            operator,
-            operands: operands.into_iter().collect(),
-        });
-        res.sort_ops(op_store)
-    }
-
-    fn sort_ops(self, op_store: &OpStore) -> Self {
-        if let ExprNode::Op(Operation {
-            operator,
-            mut operands,
-        }) = self
-        {
-            if op_store[operator].commutative {
-                operands.sort_unstable()
-            };
-            ExprNode::Op(Operation { operator, operands })
-        } else {
-            self
-        }
-    }
-}
-
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-pub enum SExpr {
+pub enum ExprNode {
     Rnd(RndId),
     Secret(SecretId),
     Pub(PubId),
@@ -226,34 +145,9 @@ pub enum SExpr {
     },
 }
 
-impl SExpr {
-    pub fn from_expr(e_id: ExprId, expr_graph: &ExprGraph) -> SExpr {
-        match &expr_graph.expr_store[e_id] {
-            ExprNode::Rnd(var_id) => SExpr::Rnd(*var_id),
-            ExprNode::Secret(secret) => SExpr::Secret(*secret),
-            ExprNode::Pub(var_id) => SExpr::Pub(*var_id),
-            ExprNode::Const(constant) => SExpr::Const(*constant),
-            ExprNode::Op(op) => {
-                let operands = op.ops();
-                match operands.len() {
-                    1 => SExpr::Op1 {
-                        operator: op.operator(),
-                        op: operands[0],
-                    },
-                    2 => SExpr::Op2 {
-                        operator: op.operator(),
-                        ops: [operands[0], operands[1]],
-                    },
-                    l => {
-                        let op_name = &expr_graph.op_store[op.operator()].name;
-                        panic!("Invalid operation '{op_name}' with {l} operands (expected 1 or 2).")
-                    }
-                }
-            }
-        }
-    }
+impl ExprNode {
     pub fn parents_with_dup(&self) -> &[ExprId] {
-        use SExpr::*;
+        use ExprNode::*;
         match self {
             Rnd(_) | Secret(_) | Pub(_) | Const(_) => &[],
             Op1 { op, .. } => std::slice::from_ref(op),
@@ -281,9 +175,13 @@ impl ExprStore {
             return *id;
         }
         let id = self.next_id;
-        if let ExprNode::Op(Operation { operands, .. }) = &expr {
-            assert!(operands.is_sorted());
-            assert!(operands.iter().all(|op| *op < id));
+        match &expr {
+            ExprNode::Op1 { op, .. } => assert!(*op < id),
+            ExprNode::Op2 { ops, .. } => {
+                assert!(ops.is_sorted());
+                assert!(ops.iter().all(|op| *op < id));
+            }
+            _ => {}
         }
         self.next_id.add_assign(1);
         self.exprs.push(expr.clone());
@@ -298,10 +196,15 @@ impl ExprStore {
         }
         while let Some((e, is_top)) = todo.pop_last() {
             res.push((e, is_top));
-            if let ExprNode::Op(Operation { operands, .. }) = &self[e] {
-                for operand in operands {
-                    todo.entry(*operand).or_insert(false);
+            match &self[e] {
+                ExprNode::Op1 { op, .. } => {
+                    todo.entry(*op).or_insert(false);
                 }
+                ExprNode::Op2 { ops, .. } => {
+                    todo.entry(ops[0]).or_insert(false);
+                    todo.entry(ops[1]).or_insert(false);
+                }
+                _ => {}
             }
         }
         res.reverse();
@@ -329,7 +232,7 @@ pub struct ExprGraph {
     pub pub_store: PubStore,
     pub op_store: OpStore,
     pub expr_store: ExprStore,
-    pub sexprs: ExprVec<SExpr>,
+    pub sexprs: ExprVec<ExprNode>,
     pub children: ExprVec<SmallVec<[ExprId; 4]>>,
 }
 
@@ -347,7 +250,7 @@ impl ExprGraph {
     }
     fn add_expr(&mut self, e: ExprNode) -> ExprId {
         let id = self.expr_store.make(e);
-        self.sexprs.push(SExpr::from_expr(id, self));
+        self.sexprs.push(self.expr_store[id].clone());
         self.children.push(SmallVec::new());
         for p in self.sexprs[id]
             .parents_with_dup()
@@ -361,7 +264,7 @@ impl ExprGraph {
     }
     pub fn add_secret(&mut self, name: String) -> (ExprId, SecretId) {
         let secret_var_id = self.sec_store.make(name.clone());
-        let expr = ExprNode::new_secret(secret_var_id);
+        let expr = ExprNode::Secret(secret_var_id);
         (self.add_expr(expr), secret_var_id)
     }
     pub fn add_random(&mut self, name: String) -> ExprId {
@@ -373,15 +276,30 @@ impl ExprGraph {
         self.add_expr(expr)
     }
     pub fn add_op(&mut self, op: OperatorId, operands: impl IntoIterator<Item = ExprId>) -> ExprId {
-        let operands = operands.into_iter().collect::<Vec<_>>();
+        let mut operands = operands.into_iter().collect::<Operands>();
         if self.op_store[op].bij() && operands.len() == 1 {
             // We can simply use the operand, since we don't do any arithmetic simplification
             // afterwiards.
-            operands[0]
-        } else {
-            let expr = ExprNode::new_op(op, operands, &self.op_store);
-            self.add_expr(expr)
+            return operands[0];
         }
+        if self.op_store[op].commutative {
+            operands.sort_unstable();
+        }
+        let expr = match operands.len() {
+            1 => ExprNode::Op1 {
+                operator: op,
+                op: operands[0],
+            },
+            2 => ExprNode::Op2 {
+                operator: op,
+                ops: [operands[0], operands[1]],
+            },
+            n => panic!(
+                "Invalid operation '{}' with {n} operands (expected 1 or 2).",
+                self.op_store[op].name
+            ),
+        };
+        self.add_expr(expr)
     }
     pub fn print_expr(&self, e: ExprId) -> String {
         match &self.expr_store[e] {
@@ -390,32 +308,31 @@ impl ExprGraph {
             ExprNode::Secret(s) => self.sec_store[*s].clone(),
             ExprNode::Const(Constant::Zero) => "0".to_owned(),
             ExprNode::Const(Constant::One) => "1".to_owned(),
-            ExprNode::Op(op) => {
-                if let Some(op_infix) = &self.op_store[op.operator].infix {
-                    match op.operands.len() {
-                        1 => {
-                            return format!("({}{})", op_infix, self.print_expr(op.operands[0]));
-                        }
-                        2 => {
-                            return format!(
-                                "({} {} {})",
-                                self.print_expr(op.operands[0]),
-                                op_infix,
-                                self.print_expr(op.operands[1]),
-                            );
-                        }
-                        _ => {}
-                    }
+            ExprNode::Op1 { operator, op } => {
+                if let Some(op_infix) = &self.op_store[*operator].infix {
+                    return format!("({}{})", op_infix, self.print_expr(*op));
                 }
-                return format!(
+                format!(
                     "{}({})",
-                    self.op_store[op.operator].name,
-                    op.operands
-                        .iter()
-                        .map(|o| self.print_expr(*o))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
+                    self.op_store[*operator].name,
+                    self.print_expr(*op)
+                )
+            }
+            ExprNode::Op2 { operator, ops } => {
+                if let Some(op_infix) = &self.op_store[*operator].infix {
+                    return format!(
+                        "({} {} {})",
+                        self.print_expr(ops[0]),
+                        op_infix,
+                        self.print_expr(ops[1])
+                    );
+                }
+                format!(
+                    "{}({}, {})",
+                    self.op_store[*operator].name,
+                    self.print_expr(ops[0]),
+                    self.print_expr(ops[1])
+                )
             }
         }
     }

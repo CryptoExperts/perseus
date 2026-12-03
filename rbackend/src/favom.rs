@@ -39,18 +39,14 @@ impl FavomExprs {
     fn add_operator_inner(
         &mut self,
         name: String,
-        arity: expr::OpArity,
         bijective: bool,
         commutative: bool,
-        kind: expr::OpKind,
         infix: Option<String>,
     ) {
         let operator = expr::Operator {
             name: name.clone(),
-            arity,
             bijective,
             commutative,
-            kind,
             infix,
         };
         let op_id = self.expr_graph.op_store.make(operator);
@@ -66,55 +62,39 @@ impl FavomExprs {
             expr_graph: expr::ExprGraph::new(),
             operators: HashMap::new(),
         };
-        use expr::{OpArity::*, OpKind::*};
         res.add_operator_inner(
             String::from("add"),
-            Unbounded,
             true,
             true,
-            Add,
             Some("+".to_owned()),
         );
         res.add_operator_inner(
             String::from("mul"),
-            Unbounded,
             false,
             true,
-            Mul,
             Some("*".to_owned()),
         );
         res.add_operator_inner(
             String::from("neg"),
-            Fixed(1),
             true,
             false,
-            Neg,
             Some("-".to_owned()),
         );
-        res.add_operator_inner(String::from("tuple"), Unbounded, false, true, Tuple, None);
+        res.add_operator_inner(String::from("tuple"), false, true, None);
         res
     }
 
     pub fn add_operator(
         &mut self,
         name: String,
-        fixed_arity: bool,
-        arity: u32,
         bijective: bool,
         commutative: bool,
     ) {
         assert!(!self.operators.contains_key(&name));
-        let arity = if fixed_arity {
-            expr::OpArity::Fixed(arity)
-        } else {
-            expr::OpArity::Unbounded
-        };
         self.add_operator_inner(
             name,
-            arity,
             bijective,
             commutative,
-            expr::OpKind::Other,
             None,
         );
     }

@@ -1,15 +1,12 @@
-// TODO optimizations:
-// - cleanup
-// - make remove_node/remove_child non-recursive
 
 use super::expr;
 
-use expr::{ExprId, SExpr};
+use expr::{ExprId, ExprNode};
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 struct Node {
     /// The current value of the node
-    descriptor: SExpr,
+    descriptor: ExprNode,
     n_children: u32,
     /// true for top probed nodes
     is_top: bool,
@@ -19,7 +16,7 @@ struct Node {
 
 impl Node {
     fn is_rnd(&self) -> bool {
-        matches!(self.descriptor, SExpr::Rnd(_))
+        matches!(self.descriptor, ExprNode::Rnd(_))
     }
     fn has_single_child(&self) -> bool {
         self.n_children == 1 && !self.is_top
@@ -57,7 +54,7 @@ impl State {
                 for p in n.parents_with_dup() {
                     used_nodes[*p] = true;
                 }
-                if let SExpr::Rnd(_) = n {
+                if let ExprNode::Rnd(_) = n {
                     randoms.push(e);
                 }
             }
@@ -82,10 +79,10 @@ impl State {
     }
     fn set_parent(&mut self, n: ExprId) {
         match self.node(n).descriptor {
-            SExpr::Op1 { op, .. } => {
+            ExprNode::Op1 { op, .. } => {
                 self.add_child(op);
             }
-            SExpr::Op2 {
+            ExprNode::Op2 {
                 ops: [op1, op2], ..
             } => {
                 self.add_child(op1);
@@ -117,7 +114,7 @@ impl State {
         );
         self.nodes[e_id] = Some(node);
         self.set_parent(e_id);
-        if matches!(descriptor, SExpr::Secret(_)) {
+        if matches!(descriptor, ExprNode::Secret(_)) {
             self.n_used_secrets += 1;
         }
     }
@@ -136,9 +133,9 @@ impl State {
             if !self.node(parent).is_top {
                 match self.node(parent).n_children {
                     0 => match self.nodes[parent].take().unwrap().descriptor {
-                        SExpr::Secret(_) => self.n_used_secrets -= 1,
-                        SExpr::Op1 { op, .. } => parents.push(op),
-                        SExpr::Op2 {
+                        ExprNode::Secret(_) => self.n_used_secrets -= 1,
+                        ExprNode::Op1 { op, .. } => parents.push(op),
+                        ExprNode::Op2 {
                             ops: [op1, op2], ..
                         } => {
                             parents.push(op1);
@@ -158,8 +155,8 @@ impl State {
     }
     fn remove_other_parent(&mut self, parent: ExprId, child: ExprId) {
         match self.node(child).descriptor {
-            SExpr::Op1 { .. } => {}
-            SExpr::Op2 {
+            ExprNode::Op1 { .. } => {}
+            ExprNode::Op2 {
                 ops: [op1, op2], ..
             } => {
                 assert!(parent == op1 || parent == op2);
@@ -173,31 +170,33 @@ impl State {
             }
         }
     }
-    fn children<'s>(
-        &'s self,
+    fn get_single_child(
+        &self,
         n: ExprId,
-        expr_graph: &'s expr::ExprGraph,
-    ) -> impl Iterator<Item = ExprId> + 's {
-        expr_graph.children[n]
-            .iter()
-            .copied()
-            .filter(|n| self.nodes[*n].as_ref().is_some_and(|n| !n.rewritten))
+        expr_graph: &expr::ExprGraph,
+    ) -> Option<ExprId> {
+        if self.node(n).has_single_child() {
+            let mut children = expr_graph.children[n]
+                .iter()
+                .copied()
+                .filter(|n| self.nodes[*n].as_ref().is_some_and(|n| !n.rewritten));
+            let child = children.next().unwrap();
+            assert!(children.next().is_none());
+            Some(child)
+        } else {
+            None
+        }
     }
+
     fn is_rnd_for_bij(&self, rid: ExprId, expr_graph: &expr::ExprGraph) -> bool {
         let r = self.node(rid);
-        if !(r.is_rnd() && r.has_single_child()) {
+        if !r.is_rnd() {
             return false;
         }
-        //assert_eq!(
-        //    self.children(rid, expr_graph).count(),
-        //    self.node(rid).n_children as usize
-        //);
-        let mut children = self.children(rid, expr_graph);
-        let child = children.next().unwrap();
-        assert!(children.next().is_none());
+        let Some(child) = self.get_single_child(rid, expr_graph) else { return false; };
         match self.node(child).descriptor {
-            SExpr::Op1 { operator, .. } => expr_graph.op_store[operator].bij(),
-            SExpr::Op2 {
+            ExprNode::Op1 { operator, .. } => expr_graph.op_store[operator].bij(),
+            ExprNode::Op2 {
                 operator,
                 ops: [n1, n2],
             } => expr_graph.op_store[operator].bij() && n1 != n2,
@@ -205,13 +204,7 @@ impl State {
         }
     }
     fn apply_bij(&mut self, r: ExprId, expr_graph: &expr::ExprGraph) {
-        let child = {
-            let mut children = self.children(r, expr_graph);
-            let child = children.next().unwrap();
-            assert!(children.next().is_none());
-            child
-        };
-        assert_eq!(self.node(r).n_children, 1);
+        let child = self.get_single_child(r, expr_graph).unwrap();
         self.node_mut(r).n_children = 0;
         self.remove_other_parent(r, child);
         self.node_mut(child).descriptor = self.node(r).descriptor;
@@ -244,7 +237,7 @@ impl State {
             .iter()
             .filter_map(|node| {
                 node.as_ref().and_then(|n| match n.descriptor {
-                    SExpr::Secret(s) => Some(s),
+                    ExprNode::Secret(s) => Some(s),
                     _ => None,
                 })
             })
@@ -257,14 +250,14 @@ impl State {
             if !res[node] {
                 res[node] = true;
                 match &self.node(node).descriptor {
-                    SExpr::Op1 { op, .. } => {
+                    ExprNode::Op1 { op, .. } => {
                         to_explore.push(*op);
                     }
-                    SExpr::Op2 { ops, .. } => {
+                    ExprNode::Op2 { ops, .. } => {
                         to_explore.push(ops[0]);
                         to_explore.push(ops[1]);
                     }
-                    SExpr::Rnd(_) | SExpr::Secret(_) | SExpr::Pub(_) | SExpr::Const(_) => {}
+                    ExprNode::Rnd(_) | ExprNode::Secret(_) | ExprNode::Pub(_) | ExprNode::Const(_) => {}
                 }
             }
         }
@@ -272,11 +265,11 @@ impl State {
     }
     fn pp_node(&self, node: ExprId, expr_graph: &expr::ExprGraph) -> String {
         match self.node(node).descriptor {
-            SExpr::Rnd(var) => expr_graph.rnd_store[var].clone(),
-            SExpr::Pub(var) => expr_graph.pub_store[var].clone(),
-            SExpr::Secret(secret) => expr_graph.sec_store[secret].clone(),
-            SExpr::Const(c) => format!("'{}'", c),
-            SExpr::Op1 { .. } | SExpr::Op2 { .. } => {
+            ExprNode::Rnd(var) => expr_graph.rnd_store[var].clone(),
+            ExprNode::Pub(var) => expr_graph.pub_store[var].clone(),
+            ExprNode::Secret(secret) => expr_graph.sec_store[secret].clone(),
+            ExprNode::Const(c) => format!("'{}'", c),
+            ExprNode::Op1 { .. } | ExprNode::Op2 { .. } => {
                 format!("{:?}", node)
             }
         }
@@ -290,7 +283,7 @@ impl State {
         {
             if used {
                 let node = node.as_ref().unwrap();
-                use SExpr::*;
+                use ExprNode::*;
                 let expr_s = match &node.descriptor {
                     Rnd(_) | Secret(_) | Pub(_) | Const(_) => None,
                     Op1 { operator, op } => {
@@ -326,17 +319,15 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::State;
-    use crate::favom::expr::{ExprGraph, ExprId, OpArity, OpKind, Operator, OperatorId, SecretId};
+    use crate::favom::expr::{ExprGraph, ExprId, Operator, SecretId};
 
     /// encoding function
     fn circuit(d: u32) -> (ExprGraph, ExprId, SecretId, Vec<ExprId>) {
         let mut g = ExprGraph::new();
         let add = g.op_store.make(Operator {
             name: String::from("add"),
-            arity: OpArity::Unbounded,
             bijective: true,
             commutative: true,
-            kind: OpKind::Add,
             infix: Some(String::from("+")),
         });
         let (x, xs) = g.add_secret(String::from("x"));
